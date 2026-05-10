@@ -25,6 +25,7 @@ const GAMES = [
   { id: "anagram", name: "Anagram Rush", emoji: "🔀", desc: "Unscramble words before time runs out", players: 512, color: "var(--neon-yellow)" },
   { id: "spelling", name: "Spell Duel", emoji: "⚔️", desc: "1v1 spelling battle with live opponents", players: 391, color: "var(--neon-pink)" },
   { id: "chains", name: "Word Chains", emoji: "⛓️", desc: "Link words by changing one letter", players: 278, color: "var(--neon-orange)" },
+  { id: "crossword", name: "Crossword Clash", emoji: "🧩", desc: "Race to complete the crossword first", players: 163, color: "#a78bfa" },
 ];
 
 const LEADERBOARD = [
@@ -439,10 +440,302 @@ function WordChainsGame() {
   );
 }
 
+// ─── CROSSWORD CLASH ──────────────────────────────────────────────────────────
+
+/*
+  A 9×9 crossword with 6 across + 5 down clues.
+  Player vs simulated opponent — both fill cells, first to complete all wins.
+*/
+
+interface CWCell {
+  letter: string;
+  black: boolean;
+  number?: number;
+  correctLetter: string;
+}
+
+interface CWClue {
+  number: number;
+  dir: "across" | "down";
+  clue: string;
+  row: number;
+  col: number;
+  length: number;
+}
+
+// 9×9 grid layout — '#' = black cell, letter = answer
+const CW_ANSWER = [
+  "###CRANE#",
+  "##STARE##",
+  "#BLAZE###",
+  "PHASE####",
+  "#####MAGE",
+  "####ORBIT",
+  "###PIXEL#",
+  "##QUEST##",
+  "#FROST###",
+];
+
+const CW_CLUES: CWClue[] = [
+  { number: 1, dir: "across", clue: "Lifting machine on a construction site", row: 0, col: 3, length: 5 },
+  { number: 2, dir: "across", clue: "Look fixedly at something", row: 1, col: 2, length: 5 },
+  { number: 3, dir: "across", clue: "Burn brightly and fiercely", row: 2, col: 1, length: 5 },
+  { number: 4, dir: "across", clue: "Stage in a development process", row: 3, col: 0, length: 5 },
+  { number: 5, dir: "across", clue: "Powerful sorcerer or wizard", row: 4, col: 5, length: 4 },
+  { number: 6, dir: "across", clue: "Path of a planet or satellite", row: 5, col: 4, length: 5 },
+  { number: 7, dir: "across", clue: "Smallest unit of a screen display", row: 6, col: 3, length: 5 },
+  { number: 8, dir: "across", clue: "Search or inquiry", row: 7, col: 2, length: 5 },
+  { number: 9, dir: "across", clue: "Ice crystals on a cold surface", row: 8, col: 1, length: 5 },
+  { number: 10, dir: "down", clue: "Protective outer shell", row: 0, col: 3, length: 4 },
+  { number: 11, dir: "down", clue: "Athlete who runs fast", row: 0, col: 4, length: 5 },
+  { number: 12, dir: "down", clue: "Feeling of intense anger", row: 0, col: 6, length: 3 },
+  { number: 13, dir: "down", clue: "Heavenly body that orbits a planet", row: 5, col: 5, length: 4 },
+  { number: 14, dir: "down", clue: "Skilled horseman", row: 5, col: 8, length: 4 },
+];
+
+function buildCWGrid(): CWCell[][] {
+  return CW_ANSWER.map((row, r) =>
+    row.split("").map((ch, c) => {
+      const black = ch === "#";
+      const clueNum = CW_CLUES.find(cl => cl.row === r && cl.col === c)?.number;
+      return { letter: "", black, number: clueNum, correctLetter: black ? "#" : ch };
+    })
+  );
+}
+
+function CrosswordClashGame() {
+  const [grid, setGrid] = useState<CWCell[][]>(buildCWGrid);
+  const [selected, setSelected] = useState<[number, number] | null>(null);
+  const [dir, setDir] = useState<"across" | "down">("across");
+  const [activeClue, setActiveClue] = useState<CWClue | null>(CW_CLUES[0]);
+  const [opponentProgress, setOpponentProgress] = useState(0);
+  const [playerProgress, setPlayerProgress] = useState(0);
+  const [gameOver, setGameOver] = useState<"won" | "lost" | null>(null);
+  const [revealed, setRevealed] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  // Count correct cells filled
+  const countCorrect = useCallback((g: CWCell[][]) => {
+    let total = 0, correct = 0;
+    g.flat().forEach(c => { if (!c.black) { total++; if (c.letter === c.correctLetter) correct++; } });
+    return { correct, total };
+  }, []);
+
+  // Simulated opponent fills cells over time
+  useEffect(() => {
+    if (gameOver) return;
+    const allCells: [number, number][] = [];
+    CW_ANSWER.forEach((row, r) => row.split("").forEach((ch, c) => { if (ch !== "#") allCells.push([r, c]); }));
+    const shuffled = [...allCells].sort(() => Math.random() - 0.5);
+    let i = 0;
+    const interval = setInterval(() => {
+      if (i >= shuffled.length) { clearInterval(interval); setGameOver("lost"); return; }
+      i += Math.floor(Math.random() * 2) + 1;
+      setOpponentProgress(Math.min(100, Math.round((i / shuffled.length) * 100)));
+      if (i >= shuffled.length) { clearInterval(interval); setGameOver("lost"); }
+    }, 700);
+    return () => clearInterval(interval);
+  }, [gameOver]);
+
+  // Update player progress
+  useEffect(() => {
+    const { correct, total } = countCorrect(grid);
+    const pct = Math.round((correct / total) * 100);
+    setPlayerProgress(pct);
+    if (pct === 100 && !gameOver) setGameOver("won");
+  }, [grid, countCorrect, gameOver]);
+
+  // Focus hidden input for keyboard
+  useEffect(() => { inputRef.current?.focus(); }, [selected]);
+
+  const getClueForCell = useCallback((r: number, c: number, d: "across" | "down") => {
+    return CW_CLUES.filter(cl => cl.dir === d).find(cl => {
+      if (d === "across") return cl.row === r && c >= cl.col && c < cl.col + cl.length;
+      return cl.col === c && r >= cl.row && r < cl.row + cl.length;
+    }) || null;
+  }, []);
+
+  const handleCellClick = (r: number, c: number) => {
+    if (grid[r][c].black) return;
+    if (selected && selected[0] === r && selected[1] === c) {
+      const newDir = dir === "across" ? "down" : "across";
+      setDir(newDir);
+      setActiveClue(getClueForCell(r, c, newDir));
+    } else {
+      setSelected([r, c]);
+      setActiveClue(getClueForCell(r, c, dir));
+    }
+    inputRef.current?.focus();
+  };
+
+  const moveNext = useCallback((r: number, c: number, d: "across" | "down") => {
+    const nr = d === "down" ? r + 1 : r;
+    const nc = d === "across" ? c + 1 : c;
+    if (nr < 9 && nc < 9 && !grid[nr][nc].black) setSelected([nr, nc]);
+  }, [grid]);
+
+  const handleKey = useCallback((key: string) => {
+    if (!selected) return;
+    const [r, c] = selected;
+    if (key === "BACKSPACE" || key === "⌫") {
+      setGrid(g => { const ng = g.map(row => row.map(cell => ({ ...cell }))); ng[r][c].letter = ""; return ng; });
+      const pr = dir === "down" ? r - 1 : r;
+      const pc = dir === "across" ? c - 1 : c;
+      if (pr >= 0 && pc >= 0 && !grid[pr]?.[pc]?.black) setSelected([pr, pc]);
+      return;
+    }
+    if (key === "ARROWLEFT") { if (c > 0 && !grid[r][c-1].black) { setDir("across"); setSelected([r, c-1]); setActiveClue(getClueForCell(r, c-1, "across")); } return; }
+    if (key === "ARROWRIGHT") { if (c < 8 && !grid[r][c+1].black) { setDir("across"); setSelected([r, c+1]); setActiveClue(getClueForCell(r, c+1, "across")); } return; }
+    if (key === "ARROWUP") { if (r > 0 && !grid[r-1][c].black) { setDir("down"); setSelected([r-1, c]); setActiveClue(getClueForCell(r-1, c, "down")); } return; }
+    if (key === "ARROWDOWN") { if (r < 8 && !grid[r+1][c].black) { setDir("down"); setSelected([r+1, c]); setActiveClue(getClueForCell(r+1, c, "down")); } return; }
+    if (/^[A-Z]$/.test(key)) {
+      setGrid(g => { const ng = g.map(row => row.map(cell => ({ ...cell }))); ng[r][c].letter = key; return ng; });
+      moveNext(r, c, dir);
+    }
+  }, [selected, dir, grid, moveNext, getClueForCell]);
+
+  const isCellHighlighted = (r: number, c: number) => {
+    if (!activeClue) return false;
+    if (activeClue.dir === "across") return r === activeClue.row && c >= activeClue.col && c < activeClue.col + activeClue.length;
+    return c === activeClue.col && r >= activeClue.row && r < activeClue.row + activeClue.length;
+  };
+
+  const revealAll = () => {
+    setGrid(g => g.map(row => row.map(cell => ({ ...cell, letter: cell.black ? "" : cell.correctLetter }))));
+    setRevealed(true);
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-5">
+      {/* Hidden input for mobile keyboard */}
+      <input ref={inputRef} className="absolute opacity-0 w-0 h-0 pointer-events-none"
+        onKeyDown={e => { e.preventDefault(); handleKey(e.key.toUpperCase()); }}
+        readOnly />
+
+      {/* Progress bars */}
+      <div className="w-full max-w-sm flex flex-col gap-2">
+        <div>
+          <div className="flex justify-between text-xs font-mono mb-1">
+            <span style={{ color: "#a78bfa" }}>You</span>
+            <span style={{ color: "#a78bfa" }}>{playerProgress}%</span>
+          </div>
+          <div className="h-2 rounded-full overflow-hidden" style={{ background: "hsl(220 15% 14%)" }}>
+            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${playerProgress}%`, background: "#a78bfa", boxShadow: "0 0 8px #a78bfa88" }} />
+          </div>
+        </div>
+        <div>
+          <div className="flex justify-between text-xs font-mono mb-1">
+            <span className="text-muted-foreground">WordWizard</span>
+            <span className="text-muted-foreground">{opponentProgress}%</span>
+          </div>
+          <div className="h-2 rounded-full overflow-hidden" style={{ background: "hsl(220 15% 14%)" }}>
+            <div className="h-full rounded-full transition-all duration-300" style={{ width: `${opponentProgress}%`, background: "var(--neon-pink)", boxShadow: "0 0 8px rgba(244,114,182,0.5)" }} />
+          </div>
+        </div>
+      </div>
+
+      {/* Active clue */}
+      {activeClue && (
+        <div className="w-full max-w-sm px-4 py-2.5 rounded-xl text-sm"
+          style={{ background: "rgba(167,139,250,0.08)", border: "1px solid rgba(167,139,250,0.2)" }}>
+          <span className="font-mono text-xs font-bold mr-2" style={{ color: "#a78bfa" }}>
+            {activeClue.number} {activeClue.dir.toUpperCase()}
+          </span>
+          <span className="text-sm text-foreground">{activeClue.clue}</span>
+        </div>
+      )}
+
+      {/* Grid */}
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(9, 1fr)", gap: "2px" }}
+        onClick={() => inputRef.current?.focus()}>
+        {grid.map((row, r) => row.map((cell, c) => {
+          const isSelected = selected?.[0] === r && selected?.[1] === c;
+          const isHighlighted = isCellHighlighted(r, c);
+          const isCorrect = !cell.black && cell.letter === cell.correctLetter;
+          const isWrong = !cell.black && cell.letter && cell.letter !== cell.correctLetter;
+          return (
+            <div key={`${r}-${c}`}
+              onClick={() => handleCellClick(r, c)}
+              className="relative flex items-center justify-center font-mono font-bold text-sm cursor-pointer transition-all"
+              style={{
+                width: 34, height: 34,
+                background: cell.black ? "hsl(220 15% 8%)" : isSelected ? "#a78bfa" : isHighlighted ? "rgba(167,139,250,0.18)" : "hsl(220 15% 12%)",
+                color: cell.black ? "transparent" : isSelected ? "#0d0a18" : isCorrect ? "#a78bfa" : isWrong ? "var(--neon-pink)" : "hsl(210 30% 80%)",
+                border: cell.black ? "none" : `1px solid ${isSelected ? "#a78bfa" : isHighlighted ? "rgba(167,139,250,0.35)" : "hsl(220 15% 18%)"}`,
+                borderRadius: 4,
+              }}>
+              {cell.number && (
+                <span className="absolute top-0.5 left-0.5 text-[8px] font-mono leading-none"
+                  style={{ color: isSelected ? "rgba(0,0,0,0.5)" : "rgba(167,139,250,0.7)" }}>
+                  {cell.number}
+                </span>
+              )}
+              {!cell.black && cell.letter}
+            </div>
+          );
+        }))}
+      </div>
+
+      {/* Clue list toggle */}
+      <div className="w-full max-w-sm">
+        <details className="group">
+          <summary className="cursor-pointer text-xs font-mono uppercase tracking-widest text-muted-foreground hover:text-foreground transition-colors list-none flex items-center gap-1">
+            <Icon name="ChevronRight" size={12} className="group-open:rotate-90 transition-transform" />
+            All clues
+          </summary>
+          <div className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-xs">
+            <div>
+              <div className="font-mono font-bold text-muted-foreground mb-1.5 uppercase tracking-wider text-[10px]">Across</div>
+              {CW_CLUES.filter(cl => cl.dir === "across").map(cl => (
+                <button key={`${cl.number}${cl.dir}`} onClick={() => { setSelected([cl.row, cl.col]); setDir("across"); setActiveClue(cl); inputRef.current?.focus(); }}
+                  className="block text-left w-full hover:text-foreground transition-colors py-0.5" style={{ color: activeClue?.number === cl.number && activeClue.dir === "across" ? "#a78bfa" : "hsl(215 15% 45%)" }}>
+                  <span className="font-mono font-bold mr-1">{cl.number}.</span>{cl.clue}
+                </button>
+              ))}
+            </div>
+            <div>
+              <div className="font-mono font-bold text-muted-foreground mb-1.5 uppercase tracking-wider text-[10px]">Down</div>
+              {CW_CLUES.filter(cl => cl.dir === "down").map(cl => (
+                <button key={`${cl.number}${cl.dir}`} onClick={() => { setSelected([cl.row, cl.col]); setDir("down"); setActiveClue(cl); inputRef.current?.focus(); }}
+                  className="block text-left w-full hover:text-foreground transition-colors py-0.5" style={{ color: activeClue?.number === cl.number && activeClue.dir === "down" ? "#a78bfa" : "hsl(215 15% 45%)" }}>
+                  <span className="font-mono font-bold mr-1">{cl.number}.</span>{cl.clue}
+                </button>
+              ))}
+            </div>
+          </div>
+        </details>
+      </div>
+
+      {!gameOver && !revealed && (
+        <button onClick={revealAll} className="text-xs font-mono text-muted-foreground hover:text-foreground transition-colors underline underline-offset-2">
+          Reveal answers
+        </button>
+      )}
+
+      {gameOver && (
+        <div className="text-center animate-slide-up">
+          <div className="text-3xl mb-2">{gameOver === "won" ? "🏆" : "💀"}</div>
+          <div className="text-xl font-bold mb-1" style={{ color: gameOver === "won" ? "#a78bfa" : "var(--neon-pink)" }}>
+            {gameOver === "won" ? "You won!" : "WordWizard won!"}
+          </div>
+          <div className="text-xs text-muted-foreground mb-4">
+            {gameOver === "won" ? "Crossword completed first!" : `You finished ${playerProgress}% before time ran out`}
+          </div>
+          <button onClick={() => { setGrid(buildCWGrid()); setSelected(null); setOpponentProgress(0); setPlayerProgress(0); setGameOver(null); setActiveClue(CW_CLUES[0]); setRevealed(false); }}
+            className="px-8 py-3 rounded-xl font-bold font-mono uppercase tracking-widest text-sm"
+            style={{ background: "#a78bfa", color: "#0d0a18" }}>
+            Play Again
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 // ─── MAIN APP ─────────────────────────────────────────────────────────────────
 
 type Tab = "games" | "leaderboard";
-type GameId = "wordle" | "wordsearch" | "anagram" | "spelling" | "chains" | null;
+type GameId = "wordle" | "wordsearch" | "anagram" | "spelling" | "chains" | "crossword" | null;
 
 export default function Index() {
   const [tab, setTab] = useState<Tab>("games");
@@ -457,6 +750,7 @@ export default function Index() {
       case "anagram": return <AnagramGame />;
       case "spelling": return <SpellDuelGame />;
       case "chains": return <WordChainsGame />;
+      case "crossword": return <CrosswordClashGame />;
       default: return null;
     }
   };
@@ -537,12 +831,7 @@ export default function Index() {
                   </div>
                 </button>
               ))}
-              <div className="p-5 rounded-2xl opacity-35 cursor-not-allowed"
-                style={{ border: "1px dashed hsl(220 15% 17%)", background: "rgba(255,255,255,0.01)" }}>
-                <div className="text-3xl mb-3">🔒</div>
-                <div className="font-bold text-sm mb-1">Crossword Clash</div>
-                <div className="text-xs text-muted-foreground">Coming soon</div>
-              </div>
+
             </div>
 
             {/* Live Feed */}
